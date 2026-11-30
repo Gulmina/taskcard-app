@@ -4,8 +4,24 @@ import FeedbackForm from "./FeedbackForm";
 import { useTranslation } from "react-i18next";
 import LanguageSwitcher from "./LanguageSwitcher";
 
-import { collection, addDoc, getDocs, query, where } from "firebase/firestore";
-import { db } from "../firebase";
+import {
+  collection,
+  addDoc,
+  getDocs,
+  query,
+  where,
+  updateDoc,
+  deleteDoc,
+  doc,
+} from "firebase/firestore";
+
+import {
+  ref,
+  listAll,
+  deleteObject,
+} from "firebase/storage";
+
+import { db, storage } from "../firebase";
 
 import AddSubject from "./AddSubject";
 import SubjectCard from "./SubjectCard";
@@ -19,6 +35,7 @@ function Dashboard({ user }) {
 
   const [showAddSubject, setShowAddSubject] = useState(false);
   const [selectedSubject, setSelectedSubject] = useState(null);
+  const [selectedEntry, setSelectedEntry] = useState(null);
   const [selectedPhoto, setSelectedPhoto] = useState(null);
 
   const [loadingSubjects, setLoadingSubjects] = useState(false);
@@ -89,7 +106,6 @@ function Dashboard({ user }) {
           ...doc.data(),
         }));
 
-        // Newest date first
         loadedEntries.sort((a, b) => {
           const dateA = a.entryDate || "";
           const dateB = b.entryDate || "";
@@ -133,12 +149,214 @@ function Dashboard({ user }) {
         ownerId: user.uid,
       };
 
-      setSubjects((currentSubjects) => [...currentSubjects, newSubject]);
+      setSubjects((currentSubjects) => [
+        ...currentSubjects,
+        newSubject,
+      ]);
 
       setShowAddSubject(false);
     } catch (error) {
       console.error("Error adding subject:", error);
       alert(t("saveSubjectError"));
+    }
+  }
+
+  // --------------------------------------------------
+  // EDIT SUBJECT NAME
+  // --------------------------------------------------
+
+  async function handleEditSubject(subject) {
+    const newName = window.prompt(
+      t("editSubjectPrompt"),
+      subject.name,
+    );
+
+    if (newName === null) return;
+
+    const cleanName = newName.trim();
+
+    if (!cleanName) {
+      alert(t("subjectNameRequired"));
+      return;
+    }
+
+    try {
+      await updateDoc(doc(db, "subjects", subject.id), {
+        name: cleanName,
+      });
+
+      const relatedEntriesQuery = query(
+        collection(db, "dailyEntries"),
+        where("ownerId", "==", user.uid),
+        where("subjectId", "==", subject.id),
+      );
+
+      const relatedEntries = await getDocs(relatedEntriesQuery);
+
+      await Promise.all(
+        relatedEntries.docs.map((entryDoc) =>
+          updateDoc(entryDoc.ref, {
+            subjectName: cleanName,
+          }),
+        ),
+      );
+
+      setSubjects((current) =>
+        current.map((item) =>
+          item.id === subject.id
+            ? { ...item, name: cleanName }
+            : item,
+        ),
+      );
+
+      setEntries((current) =>
+        current.map((entry) =>
+          entry.subjectId === subject.id
+            ? { ...entry, subjectName: cleanName }
+            : entry,
+        ),
+      );
+
+      alert(t("subjectUpdated"));
+    } catch (error) {
+      console.error("Error updating subject:", error);
+      alert(t("subjectUpdateError"));
+    }
+  }
+
+  // --------------------------------------------------
+  // DELETE STORAGE FOLDER RECURSIVELY
+  // --------------------------------------------------
+
+  async function deleteStorageFolder(folderPath) {
+    const folderRef = ref(storage, folderPath);
+    const result = await listAll(folderRef);
+
+    await Promise.all(
+      result.items.map((fileRef) => deleteObject(fileRef)),
+    );
+
+    await Promise.all(
+      result.prefixes.map((subfolder) =>
+        deleteStorageFolder(subfolder.fullPath),
+      ),
+    );
+  }
+
+  // --------------------------------------------------
+  // DELETE SUBJECT, ITS ENTRIES AND ITS PHOTOS
+  // --------------------------------------------------
+
+  async function handleDeleteSubject(subject) {
+    const confirmed = window.confirm(
+      t("confirmDeleteSubject", {
+        subject: subject.name,
+      }),
+    );
+
+    if (!confirmed) return;
+
+    try {
+      const relatedEntriesQuery = query(
+        collection(db, "dailyEntries"),
+        where("ownerId", "==", user.uid),
+        where("subjectId", "==", subject.id),
+      );
+
+      const relatedEntries = await getDocs(relatedEntriesQuery);
+
+      // Delete the subject's uploaded photos first.
+      await deleteStorageFolder(`classwork/${subject.id}`);
+      await deleteStorageFolder(`homework/${subject.id}`);
+
+      // Delete all daily entries belonging to this subject.
+      await Promise.all(
+        relatedEntries.docs.map((entryDoc) =>
+          deleteDoc(entryDoc.ref),
+        ),
+      );
+
+      // Finally delete the subject itself.
+      await deleteDoc(doc(db, "subjects", subject.id));
+
+      setSubjects((current) =>
+        current.filter((item) => item.id !== subject.id),
+      );
+
+      setEntries((current) =>
+        current.filter((entry) => entry.subjectId !== subject.id),
+      );
+
+      alert(t("subjectDeleted"));
+    } catch (error) {
+      console.error("Error deleting subject:", error);
+      alert(t("subjectDeleteError"));
+    }
+  }
+
+  // --------------------------------------------------
+  // OPEN AN EXISTING ENTRY FOR EDITING
+  // --------------------------------------------------
+
+  function handleEditEntry(entry) {
+    const subject = subjects.find(
+      (item) => item.id === entry.subjectId,
+    );
+
+    if (!subject) {
+      alert(t("subjectNotFound"));
+      return;
+    }
+
+    setSelectedEntry(entry);
+    setSelectedSubject(subject);
+  }
+
+  // --------------------------------------------------
+  // DELETE ONE ENTRY PHOTO
+  // --------------------------------------------------
+
+  async function deleteEntryPhoto(photoUrl) {
+    if (!photoUrl) return;
+
+    try {
+      await deleteObject(ref(storage, photoUrl));
+    } catch (error) {
+      if (error.code !== "storage/object-not-found") {
+        throw error;
+      }
+    }
+  }
+
+  // --------------------------------------------------
+  // DELETE ONE DAILY ENTRY
+  // --------------------------------------------------
+
+  async function handleDeleteEntry(entry) {
+    const confirmed = window.confirm(
+      t("confirmDeleteEntry", {
+        date: formatDate(entry.entryDate),
+      }),
+    );
+
+    if (!confirmed) return;
+
+    try {
+      await Promise.all([
+        deleteEntryPhoto(entry.classworkPhoto),
+        deleteEntryPhoto(entry.homeworkPhoto),
+      ]);
+
+      await deleteDoc(doc(db, "dailyEntries", entry.id));
+
+      setEntries((current) =>
+        current.filter((item) => item.id !== entry.id),
+      );
+
+      alert(t("entryDeleted"));
+    } catch (error) {
+      console.error("Error deleting daily entry:", error);
+      alert(t("entryDeleteError"));
     }
   }
 
@@ -153,7 +371,9 @@ function Dashboard({ user }) {
 
     const date = new Date(`${dateString}T00:00:00`);
 
-    const locale = i18n.language.startsWith("de") ? "de-DE" : "en-GB";
+    const locale = i18n.language.startsWith("de")
+      ? "de-DE"
+      : "en-GB";
 
     return date.toLocaleDateString(locale, {
       day: "2-digit",
@@ -167,9 +387,13 @@ function Dashboard({ user }) {
       return "---";
     }
 
-    const locale = i18n.language.startsWith("de") ? "de-DE" : "en-GB";
+    const locale = i18n.language.startsWith("de")
+      ? "de-DE"
+      : "en-GB";
 
-    return new Date(`${dateString}T00:00:00`).toLocaleDateString(locale, {
+    return new Date(
+      `${dateString}T00:00:00`,
+    ).toLocaleDateString(locale, {
       month: "short",
     });
   }
@@ -215,7 +439,9 @@ function Dashboard({ user }) {
                 Teacher TaskCard
               </h1>
 
-              <p className="mt-1 text-gray-500">{t("tagline")}</p>
+              <p className="mt-1 text-gray-500">
+                {t("tagline")}
+              </p>
             </div>
 
             <LanguageSwitcher />
@@ -228,7 +454,9 @@ function Dashboard({ user }) {
               {t("teacherDashboard")}
             </h2>
 
-            <p className="mt-3 text-gray-500">{t("signInPrompt")}</p>
+            <p className="mt-3 text-gray-500">
+              {t("signInPrompt")}
+            </p>
 
             <button
               type="button"
@@ -258,8 +486,41 @@ function Dashboard({ user }) {
       <SubjectEntry
         subject={selectedSubject}
         user={user}
-        onBack={() => {
+        entryToEdit={selectedEntry}
+        onBack={async () => {
           setSelectedSubject(null);
+          setSelectedEntry(null);
+
+          // Refresh entries after returning from the editor.
+          try {
+            const refreshedQuery = query(
+              collection(db, "dailyEntries"),
+              where("ownerId", "==", user.uid),
+            );
+
+            const refreshedSnapshot = await getDocs(
+              refreshedQuery,
+            );
+
+            const refreshedEntries =
+              refreshedSnapshot.docs.map((entryDoc) => ({
+                id: entryDoc.id,
+                ...entryDoc.data(),
+              }));
+
+            refreshedEntries.sort((a, b) =>
+              (b.entryDate || "").localeCompare(
+                a.entryDate || "",
+              ),
+            );
+
+            setEntries(refreshedEntries);
+          } catch (error) {
+            console.error(
+              "Could not refresh daily entries:",
+              error,
+            );
+          }
         }}
       />
     );
@@ -309,7 +570,9 @@ function Dashboard({ user }) {
               {t("mySubjects")}
             </h2>
 
-            <p className="mt-1 text-gray-500">{t("selectSubject")}</p>
+            <p className="mt-1 text-gray-500">
+              {t("selectSubject")}
+            </p>
           </div>
 
           {loadingSubjects ? (
@@ -322,7 +585,9 @@ function Dashboard({ user }) {
                 {t("noSubjects")}
               </h3>
 
-              <p className="mt-2 text-gray-500">{t("addFirstSubject")}</p>
+              <p className="mt-2 text-gray-500">
+                {t("addFirstSubject")}
+              </p>
 
               <button
                 type="button"
@@ -338,7 +603,12 @@ function Dashboard({ user }) {
                 <SubjectCard
                   key={subject.id}
                   subject={subject}
-                  onOpen={() => setSelectedSubject(subject)}
+                  onOpen={() => {
+                    setSelectedEntry(null);
+                    setSelectedSubject(subject);
+                  }}
+                  onEdit={() => handleEditSubject(subject)}
+                  onDelete={() => handleDeleteSubject(subject)}
                 />
               ))}
             </div>
@@ -353,7 +623,9 @@ function Dashboard({ user }) {
               {t("dailyEntries")}
             </h2>
 
-            <p className="mt-1 text-gray-500">{t("previousEntries")}</p>
+            <p className="mt-1 text-gray-500">
+              {t("previousEntries")}
+            </p>
           </div>
 
           {loadingEntries ? (
@@ -366,7 +638,9 @@ function Dashboard({ user }) {
                 {t("noEntries")}
               </h3>
 
-              <p className="mt-2 text-gray-500">{t("entriesAppear")}</p>
+              <p className="mt-2 text-gray-500">
+                {t("entriesAppear")}
+              </p>
             </div>
           ) : (
             <div className="space-y-8">
@@ -393,7 +667,7 @@ function Dashboard({ user }) {
                         </span>
                       </div>
 
-                      <div>
+                      <div className="min-w-0 flex-1">
                         <h3 className="text-2xl font-bold uppercase tracking-wide text-gray-900">
                           {entry.subjectName}
                         </h3>
@@ -401,6 +675,57 @@ function Dashboard({ user }) {
                         <p className="mt-1 text-sm font-medium text-gray-500">
                           {formatDate(entry.entryDate)}
                         </p>
+                      </div>
+
+                      {/* EDIT AND DELETE ENTRY */}
+
+                      <div className="ml-auto flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleEditEntry(entry)}
+                          title={t("editEntry")}
+                          aria-label={t("editEntry")}
+                          className="flex h-8 w-8 items-center justify-center rounded-lg text-gray-500 hover:bg-blue-50 hover:text-blue-600"
+                        >
+                          <svg
+                            width="17"
+                            height="17"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          >
+                            <path d="M12 20h9" />
+                            <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L8 18l-4 1 1-4Z" />
+                          </svg>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteEntry(entry)}
+                          title={t("deleteEntry")}
+                          aria-label={t("deleteEntry")}
+                          className="flex h-8 w-8 items-center justify-center rounded-lg text-gray-500 hover:bg-red-50 hover:text-red-600"
+                        >
+                          <svg
+                            width="17"
+                            height="17"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          >
+                            <path d="M3 6h18" />
+                            <path d="M8 6V4h8v2" />
+                            <path d="m19 6-1 14H6L5 6" />
+                            <path d="M10 11v5" />
+                            <path d="M14 11v5" />
+                          </svg>
+                        </button>
                       </div>
                     </div>
                   </div>
@@ -533,7 +858,6 @@ function Dashboard({ user }) {
         {/* CONTACT & FEEDBACK */}
 
         <FeedbackForm user={user} />
-
       </main>
 
       {/* PHOTO PREVIEW MODAL */}
@@ -572,7 +896,9 @@ function Dashboard({ user }) {
                   {selectedPhoto.subject}
                 </h2>
 
-                <p className="mt-1 text-gray-500">{selectedPhoto.date}</p>
+                <p className="mt-1 text-gray-500">
+                  {selectedPhoto.date}
+                </p>
 
                 <p className="mt-3 text-lg font-semibold text-gray-700">
                   {selectedPhoto.title}

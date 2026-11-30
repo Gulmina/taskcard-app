@@ -15,7 +15,7 @@ import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
 
 import { db, storage } from "../firebase";
 
-function SubjectEntry({ subject, onBack, user }) {
+function SubjectEntry({ subject, onBack, user, entryToEdit = null }) {
   const { t } = useTranslation();
 
   const [classwork, setClasswork] = useState("");
@@ -52,14 +52,24 @@ function SubjectEntry({ subject, onBack, user }) {
   // --------------------------------------------------
 
   useEffect(() => {
-    async function loadTodayEntry() {
+    async function loadEntry() {
       try {
         setLoading(true);
-
+  
+        // If a historical entry was selected, load that exact entry.
+        if (entryToEdit) {
+          setEntryId(entryToEdit.id);
+          setClasswork(entryToEdit.classwork || "");
+          setHomework(entryToEdit.homework || "");
+          setClassworkPhoto(entryToEdit.classworkPhoto || "");
+          setHomeworkPhoto(entryToEdit.homeworkPhoto || "");
+          return;
+        }
+  
+        // Otherwise load today's entry.
         const querySnapshot = await getDocs(collection(db, "dailyEntries"));
-
         const today = getTodayDate();
-
+  
         const existingEntry = querySnapshot.docs
           .map((entryDoc) => ({
             id: entryDoc.id,
@@ -71,27 +81,31 @@ function SubjectEntry({ subject, onBack, user }) {
               entry.entryDate === today &&
               entry.ownerId === user?.uid,
           );
-
+  
         if (existingEntry) {
           setEntryId(existingEntry.id);
-
           setClasswork(existingEntry.classwork || "");
           setHomework(existingEntry.homework || "");
-
           setClassworkPhoto(existingEntry.classworkPhoto || "");
           setHomeworkPhoto(existingEntry.homeworkPhoto || "");
+        } else {
+          setEntryId(null);
+          setClasswork("");
+          setHomework("");
+          setClassworkPhoto("");
+          setHomeworkPhoto("");
         }
       } catch (error) {
-        console.error("Error loading today's entry:", error);
+        console.error("Error loading entry:", error);
       } finally {
         setLoading(false);
       }
     }
-
+  
     if (subject?.id && user?.uid) {
-      loadTodayEntry();
+      loadEntry();
     }
-  }, [subject, user]);
+  }, [subject, user, entryToEdit]);
 
   // --------------------------------------------------
   // UPLOAD PHOTO
@@ -147,23 +161,28 @@ function SubjectEntry({ subject, onBack, user }) {
         classworkPhoto: newClassworkPhoto || null,
         homeworkPhoto: newHomeworkPhoto || null,
 
-        entryDate: getTodayDate(),
+        
+        entryDate: entryToEdit?.entryDate || getTodayDate(),
 
         ownerId: user.uid,
-
-        createdAt: new Date(),
       };
 
-      // UPDATE EXISTING ENTRY
+      // UPDATE EXISTING ENTRY without changing its original createdAt.
       if (entryId) {
-        await updateDoc(doc(db, "dailyEntries", entryId), entryData);
+        await updateDoc(doc(db, "dailyEntries", entryId), {
+          ...entryData,
+          updatedAt: new Date(),
+        });
       }
 
-      // CREATE NEW ENTRY
+      // CREATE NEW ENTRY with its original creation timestamp.
       else {
         const newEntry = await addDoc(
           collection(db, "dailyEntries"),
-          entryData,
+          {
+            ...entryData,
+            createdAt: new Date(),
+          },
         );
 
         setEntryId(newEntry.id);
@@ -276,10 +295,11 @@ function SubjectEntry({ subject, onBack, user }) {
             <h1 className="text-3xl font-bold text-slate-800">
               {subject.name}
             </h1>
-
             <p className="mt-1 text-gray-500">
-              {t("todaysClassworkHomework")}
-            </p>
+  {entryToEdit
+    ? `${t("editingDailyEntry")}: ${entryToEdit.entryDate}`
+    : t("todaysClassworkHomework")}
+</p>
           </div>
 
           <LanguageSwitcher />
