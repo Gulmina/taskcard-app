@@ -4,6 +4,19 @@ const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { defineSecret } = require("firebase-functions/params");
 const { Resend } = require("resend");
 
+const { initializeApp } = require("firebase-admin/app");
+const { getAuth } = require("firebase-admin/auth");
+const { getFirestore } = require("firebase-admin/firestore");
+const { getStorage } = require("firebase-admin/storage");
+
+initializeApp({
+  storageBucket: "taskcard-abe70.firebasestorage.app",
+});
+
+const adminAuth = getAuth();
+const adminDb = getFirestore();
+const bucket = getStorage().bucket();
+
 setGlobalOptions({ maxInstances: 10 });
 
 const resendApiKey = defineSecret("RESEND_API_KEY");
@@ -104,6 +117,106 @@ ${message.trim()}
       throw new HttpsError(
         "internal",
         "We could not send your feedback. Please try again later."
+      );
+    }
+  }
+);
+
+
+async function deleteDocumentsInBatches(snapshot) {
+  const documents = snapshot.docs;
+
+  for (let i = 0; i < documents.length; i += 400) {
+    const batch = adminDb.batch();
+
+    documents.slice(i, i + 400).forEach((document) => {
+      batch.delete(document.ref);
+    });
+
+    await batch.commit();
+  }
+}
+
+exports.deleteMyAccount = onCall(
+  {
+    region: "us-central1",
+  },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError(
+        "unauthenticated",
+        "Please sign in before deleting your account."
+      );
+    }
+
+    const uid = request.auth.uid;
+
+    if (request.auth.token.email_verified !== true) {
+      throw new HttpsError(
+        "permission-denied",
+        "Please verify your email before deleting your account."
+      );
+    }
+
+    const authTime = request.auth.token.auth_time;
+    const currentTime = Math.floor(Date.now() / 1000);
+
+    if (
+      typeof authTime !== "number" ||
+      currentTime - authTime > 5 * 60 ||
+      currentTime - authTime < 0
+    ) {
+      throw new HttpsError(
+        "failed-precondition",
+        "For security, please sign in again before deleting your account."
+      );
+    }
+
+    try {
+      const subjectsSnapshot = await adminDb
+        .collection("subjects")
+        .where("ownerId", "==", uid)
+        .get();
+
+      const entriesSnapshot = await adminDb
+        .collection("dailyEntries")
+        .where("ownerId", "==", uid)
+        .get();
+
+      // Delete photos belonging to this teacher's subjects.
+      for (const subjectDoc of subjectsSnapshot.docs) {
+        const subjectId = subjectDoc.id;
+
+        await bucket.deleteFiles({
+          prefix: `classwork/${subjectId}/`,
+        });
+
+        await bucket.deleteFiles({
+          prefix: `homework/${subjectId}/`,
+        });
+      }
+
+      // Delete daily entries and subjects.
+      await deleteDocumentsInBatches(entriesSnapshot);
+      await deleteDocumentsInBatches(subjectsSnapshot);
+
+      // Delete the Authentication account last.
+      await adminAuth.deleteUser(uid);
+
+      return {
+        success: true,
+        message: "Your account and associated data have been deleted.",
+      };
+    } catch (error) {
+      console.error("ACCOUNT DELETION ERROR:", error);
+
+      if (error instanceof HttpsError) {
+        throw error;
+      }
+
+      throw new HttpsError(
+        "internal",
+        "Account deletion could not be completed. Please try again or contact support."
       );
     }
   }

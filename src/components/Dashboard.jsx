@@ -21,7 +21,15 @@ import {
   deleteObject,
 } from "firebase/storage";
 
-import { db, storage } from "../firebase";
+
+import { db, storage, auth, functions } from "../firebase";
+import {
+  EmailAuthProvider,
+  reauthenticateWithCredential,
+  signOut,
+} from "firebase/auth";
+
+import { httpsCallable } from "firebase/functions";
 
 import AddSubject from "./AddSubject";
 import SubjectCard from "./SubjectCard";
@@ -40,6 +48,12 @@ function Dashboard({ user }) {
 
   const [loadingSubjects, setLoadingSubjects] = useState(false);
   const [loadingEntries, setLoadingEntries] = useState(false);
+
+  // ACCOUNT DELETION
+  const [showDeleteAccount, setShowDeleteAccount] = useState(false);
+  const [deletePassword, setDeletePassword] = useState("");
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
 
   // --------------------------------------------------
   // LOAD TEACHER'S SUBJECTS
@@ -190,7 +204,6 @@ function Dashboard({ user }) {
         where("ownerId", "==", user.uid),
         where("subjectId", "==", subject.id),
       );
-
       const relatedEntries = await getDocs(relatedEntriesQuery);
 
       await Promise.all(
@@ -420,6 +433,64 @@ function Dashboard({ user }) {
   }
 
   // --------------------------------------------------
+  // DELETE TEACHER ACCOUNT AND ALL ASSOCIATED DATA
+  // --------------------------------------------------
+
+  async function handleDeleteAccount(event) {
+    event.preventDefault();
+    setDeleteError("");
+
+    if (!deletePassword.trim()) {
+      setDeleteError(t("deleteAccountPasswordRequired"));
+      return;
+    }
+
+    const currentUser = auth.currentUser;
+
+    if (!currentUser || currentUser.uid !== user?.uid || !currentUser.email) {
+      setDeleteError(t("deleteAccountReauthRequired"));
+      return;
+    }
+
+    try {
+      setDeletingAccount(true);
+
+      const credential = EmailAuthProvider.credential(
+        currentUser.email,
+        deletePassword,
+      );
+
+      await reauthenticateWithCredential(currentUser, credential);
+      await currentUser.getIdToken(true);
+
+      const deleteMyAccount = httpsCallable(functions, "deleteMyAccount");
+      await deleteMyAccount();
+
+      await signOut(auth);
+      window.location.href = "/login";
+    } catch (error) {
+      console.error("Error deleting teacher account:", error);
+
+      const errorCode = error?.code || "";
+
+      if (
+        errorCode === "auth/wrong-password" ||
+        errorCode === "auth/invalid-credential"
+      ) {
+        setDeleteError(t("deleteAccountWrongPassword"));
+      } else if (errorCode === "functions/failed-precondition") {
+        setDeleteError(t("deleteAccountReauthRequired"));
+      } else if (errorCode === "functions/permission-denied") {
+        setDeleteError(t("deleteAccountEmailNotVerified"));
+      } else {
+        setDeleteError(t("deleteAccountGenericError"));
+      }
+    } finally {
+      setDeletingAccount(false);
+    }
+  }
+
+  // --------------------------------------------------
   // LOGGED-OUT DASHBOARD
   // --------------------------------------------------
 
@@ -538,13 +609,27 @@ function Dashboard({ user }) {
         <div className="mx-auto flex max-w-7xl items-center justify-between px-6 py-6">
           <LanguageSwitcher />
 
-          <button
-            type="button"
-            onClick={() => setShowAddSubject(true)}
-            className="rounded-lg bg-slate-800 px-5 py-3 font-medium text-white shadow-sm transition hover:bg-slate-700"
-          >
-            + {t("addSubject")}
-          </button>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setDeleteError("");
+                setDeletePassword("");
+                setShowDeleteAccount(true);
+              }}
+              className="rounded-lg border border-red-200 px-4 py-3 font-medium text-red-700 transition hover:bg-red-50"
+            >
+              {t("deleteAccount")}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowAddSubject(true)}
+              className="rounded-lg bg-slate-800 px-5 py-3 font-medium text-white shadow-sm transition hover:bg-slate-700"
+            >
+              + {t("addSubject")}
+            </button>
+          </div>
         </div>
       </header>
 
@@ -859,6 +944,81 @@ function Dashboard({ user }) {
 
         <FeedbackForm user={user} />
       </main>
+
+      {/* DELETE ACCOUNT CONFIRMATION MODAL */}
+
+      {showDeleteAccount && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-account-title"
+            className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl"
+          >
+            <h2
+              id="delete-account-title"
+              className="text-xl font-bold text-red-700"
+            >
+              {t("deleteAccountTitle")}
+            </h2>
+
+            <p className="mt-4 text-sm leading-6 text-gray-700">
+              {t("deleteAccountWarning")}
+            </p>
+
+            <form onSubmit={handleDeleteAccount} className="mt-6">
+              <label
+                htmlFor="delete-account-password"
+                className="mb-2 block text-sm font-medium text-gray-700"
+              >
+                {t("deleteAccountPasswordPrompt")}
+              </label>
+
+              <input
+                id="delete-account-password"
+                type="password"
+                autoComplete="current-password"
+                value={deletePassword}
+                onChange={(event) => setDeletePassword(event.target.value)}
+                disabled={deletingAccount}
+                required
+                className="w-full rounded-lg border border-gray-300 px-4 py-3 text-gray-900 outline-none focus:border-red-500 focus:ring-2 focus:ring-red-100 disabled:bg-gray-100"
+              />
+
+              {deleteError && (
+                <p role="alert" className="mt-3 text-sm text-red-700">
+                  {deleteError}
+                </p>
+              )}
+
+              <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowDeleteAccount(false);
+                    setDeletePassword("");
+                    setDeleteError("");
+                  }}
+                  disabled={deletingAccount}
+                  className="rounded-lg border border-gray-300 px-5 py-2.5 font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {t("cancel")}
+                </button>
+
+                <button
+                  type="submit"
+                  disabled={deletingAccount || !deletePassword.trim()}
+                  className="rounded-lg bg-red-700 px-5 py-2.5 font-medium text-white shadow-sm transition hover:bg-red-800 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {deletingAccount
+                    ? t("deletingAccount")
+                    : t("confirmDeleteAccount")}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* PHOTO PREVIEW MODAL */}
 

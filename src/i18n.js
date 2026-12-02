@@ -124,6 +124,23 @@ const resources = {
       accountCreatedVerification:
         "Account created! Please check your email and click the verification link before signing in. Also check your spam folder.",
 
+              // ACCOUNT DELETION
+      deleteAccount: "Delete account",
+      deleteAccountTitle: "Permanently delete your account?",
+      deleteAccountWarning:
+        "This will permanently delete your TaskCard teacher account, all your subjects, all daily entries, and all uploaded photos. This action cannot be undone.",
+      deleteAccountPasswordPrompt: "Enter your password to confirm:",
+      deleteAccountPasswordRequired: "Please enter your password.",
+      deleteAccountWrongPassword: "The password is incorrect. Please try again.",
+      deleteAccountReauthRequired:
+        "For security, please sign in again and then try deleting your account.",
+      deleteAccountEmailNotVerified:
+        "Please verify your email address before deleting your account.",
+      deleteAccountGenericError:
+        "Your account could not be deleted completely. Please try again or contact support.",
+      deletingAccount: "Deleting account...",
+      confirmDeleteAccount: "Permanently delete account",
+
       // FEEDBACK FORM
       feedbackTitle: "Contact & Feedback",
       feedbackDescription:
@@ -315,6 +332,23 @@ studentDateUnavailable: "Datum nicht verfügbar",
         "Das Konto oder die Bestätigungs-E-Mail konnte nicht erstellt bzw. gesendet werden. Bitte versuche es erneut.",
       accountCreatedVerification:
         "Konto erstellt! Bitte prüfe deine E-Mails und klicke auf den Bestätigungslink, bevor du dich anmeldest. Prüfe auch deinen Spam-Ordner.",
+
+              // KONTO LÖSCHEN
+      deleteAccount: "Konto löschen",
+      deleteAccountTitle: "Konto endgültig löschen?",
+      deleteAccountWarning:
+        "Dadurch werden dein TaskCard-Lehrkraftkonto, alle Fächer, alle Tageseinträge und alle hochgeladenen Fotos dauerhaft gelöscht. Dieser Vorgang kann nicht rückgängig gemacht werden.",
+      deleteAccountPasswordPrompt: "Gib zur Bestätigung dein Passwort ein:",
+      deleteAccountPasswordRequired: "Bitte gib dein Passwort ein.",
+      deleteAccountWrongPassword: "Das Passwort ist falsch. Bitte versuche es erneut.",
+      deleteAccountReauthRequired:
+        "Bitte melde dich aus Sicherheitsgründen erneut an und versuche dann, dein Konto zu löschen.",
+      deleteAccountEmailNotVerified:
+        "Bitte bestätige zuerst deine E-Mail-Adresse, bevor du dein Konto löschst.",
+      deleteAccountGenericError:
+        "Dein Konto konnte nicht vollständig gelöscht werden. Bitte versuche es erneut oder kontaktiere den Support.",
+      deletingAccount: "Konto wird gelöscht...",
+      confirmDeleteAccount: "Konto endgültig löschen",
 
       // FEEDBACK FORM
       feedbackTitle: "Kontakt & Feedback",

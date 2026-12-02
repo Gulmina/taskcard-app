@@ -1,0 +1,24 @@
+
+{
+    "name": "TaskCard",
+    "short_name": "TaskCard",
+    "description": "TaskCard - Your classroom communication app",
+    "start_url": "/",
+    "scope": "/",
+    "display": "standalone",
+    "background_color": "#ffffff",
+    "theme_color": "#0645ad",
+    "icons": [
+      {
+        "src": "/taskcard-icon-192.png",
+        "sizes": "192x192",
+        "type": "image/png"
+      },
+      {
+        "src": "/taskcard-icon-512.png",
+        "sizes": "512x512",
+        "type": "image/png"
+      }
+    ]
+  }
+  
